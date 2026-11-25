@@ -26,5 +26,7 @@ test('пункты, набранные подряд, встают по поря�
     await input.press('Enter')
   }
 
-  await expect(card.getByRole('checkbox')).toHaveText(titles, { timeout: 20_000 })
+  await expect(card.getByRole('button', { name: /^Переименовать пункт/ })).toHaveText(titles, {
+    timeout: 20_000,
+  })
 })

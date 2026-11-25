@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { moscowToday } from '../../lib/calendar-grid.ts'
-import type { NoteKind } from '../../lib/notes.ts'
+import { DAILY_TITLE, type NoteKind } from '../../lib/notes.ts'
 import { db } from '../db/client.ts'
 import { cards, checklistItems, checklists, noteFolders, noteItems, notes } from '../db/schema.ts'
 import { publishBoardChanged } from './board-events.ts'
@@ -41,7 +41,7 @@ export type NoteView = {
   body: string | null
   rank: string
   archived: boolean
-  /** Список «Сегодня»: в общей выдаче его нет, шторка читает его отдельно. */
+  /** Focus читается отдельно от остальных заметок. */
   daily: boolean
   // правка на экране, а не в базе: шторка читает заметки только через JSON
   updatedAt: string
@@ -69,8 +69,7 @@ const ITEM_SELECT = {
   rank: noteItems.rank,
 }
 
-const DAILY_TITLE = 'Сегодня'
-const DAILY_STAYS = 'список «Сегодня» закреплён и в архив не уходит'
+const DAILY_STAYS = `список ${DAILY_TITLE} закреплён и в архив не уходит`
 
 async function locateNote(noteId: string): Promise<{ id: string; kind: NoteKind; daily: boolean }> {
   const [found] = await db
@@ -238,7 +237,7 @@ export async function listNotes(filter: {
   return rows.map((row) => toView(row, byNote.get(row.id) ?? []))
 }
 
-/** Список «Сегодня» читается за сегодня, если не спрошен другой день. */
+/** Focus читается за сегодня, если не спрошен другой день. */
 export async function getNote(noteId: string, day?: string): Promise<NoteView> {
   const [found] = await db.select(NOTE_SELECT).from(notes).where(eq(notes.id, noteId))
   if (!found) throw new NotFoundError(`заметки ${noteId} нет`)
@@ -251,11 +250,11 @@ export async function getNote(noteId: string, day?: string): Promise<NoteView> {
         .where(eq(noteItems.noteId, noteId))
         .orderBy(asc(noteItems.rank))
 
-  return toView(found, items)
+  return toView(found.daily ? { ...found, title: DAILY_TITLE } : found, items)
 }
 
 /**
- * Список «Сегодня» заводится сам при первом чтении: он нужен всегда. Две первые выдачи
+ * Focus заводится сам при первом чтении: он нужен всегда. Две первые выдачи
  * наперегонки упрутся в уникальный индекс, и вторая вставка просто ничего не сделает.
  */
 export async function getDailyNote(day?: string): Promise<NoteView> {
@@ -402,7 +401,7 @@ export async function addNoteItem(input: {
         noteId: input.noteId,
         title: name,
         rank: rankAfter(await lastItemRank(input.noteId)),
-        // по времени заведения решается, с какого дня пункт есть в списке «Сегодня»,
+        // по времени заведения решается, с какого дня пункт есть в Focus,
         // а границу дня проводят часы приложения, не базы
         createdAt: new Date(),
       })
@@ -416,7 +415,7 @@ export async function addNoteItem(input: {
 }
 
 /**
- * `day` — только для списка «Сегодня»: отметка ставится или снимается за этот день, а не
+ * `day` — только для Focus: отметка ставится или снимается за этот день, а не
  * за сегодняшний. Так закрывается прошедший день, в который пункты не отметили вовремя.
  */
 export async function updateNoteItem(
@@ -430,7 +429,7 @@ export async function updateNoteItem(
 
   const item = await locateItem(itemId)
   if (!item.daily && changes.day !== undefined) {
-    throw new InvalidInputError('день отметки бывает только у списка «Сегодня»')
+    throw new InvalidInputError(`день отметки бывает только у списка ${DAILY_TITLE}`)
   }
   const day = item.daily ? dailyDay(changes.day) : null
   const [before] = day === null ? [] : await dailyItems(item.noteId, day, itemId)

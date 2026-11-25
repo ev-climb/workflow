@@ -19,7 +19,6 @@ export function NoteEditor({ note, onDone }: Props) {
   const [title, setTitle] = useState(note.title ?? '')
   const [body, setBody] = useState(note.body ?? '')
   const update = useUpdateNote(note.id)
-  const addItem = useAddNoteItem(note.id)
 
   function finish() {
     const changed = title !== (note.title ?? '') || body !== (note.body ?? '')
@@ -50,18 +49,10 @@ export function NoteEditor({ note, onDone }: Props) {
           className="field field-sizing-content min-h-34 w-full resize-y px-2.5 py-2 text-[13px] leading-[1.55]"
         />
       ) : (
-        <>
-          <NoteItems items={note.items} editing />
-          <Composer
-            action="Новый пункт"
-            label="Новый пункт"
-            className="ghost-add-cool"
-            onAdd={(value) => addItem.mutate(value)}
-          />
-        </>
+        <NoteListEditor note={note} />
       )}
 
-      <Failure error={update.error ?? addItem.error} />
+      <Failure error={update.error} />
 
       <div className="flex items-center justify-end gap-2">
         <button type="button" onClick={onDone} className="btn-quiet px-3 py-1.5 text-xs">
@@ -76,5 +67,22 @@ export function NoteEditor({ note, onDone }: Props) {
         </button>
       </div>
     </div>
+  )
+}
+
+export function NoteListEditor({ note, day }: { note: NoteView; day?: string }) {
+  const addItem = useAddNoteItem(note.id)
+
+  return (
+    <>
+      <NoteItems items={note.items} editing day={day} />
+      <Composer
+        action="Новый пункт"
+        label="Новый пункт"
+        className="ghost-add-cool"
+        onAdd={(value) => addItem.mutate(value)}
+      />
+      <Failure error={addItem.error} />
+    </>
   )
 }

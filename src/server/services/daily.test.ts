@@ -31,13 +31,13 @@ async function itemsOf(...titles: string[]) {
 
 const closed = (from: string, to = from) => completeDays(from, to)
 
-describe('список «Сегодня»', () => {
+describe('Focus', () => {
   it('заводится сам и ровно один', async () => {
     const first = await getDailyNote()
     const again = await getDailyNote()
 
     expect(again.id).toBe(first.id)
-    expect(first).toMatchObject({ kind: 'list', title: 'Сегодня', daily: true, items: [] })
+    expect(first).toMatchObject({ kind: 'list', title: 'Focus', daily: true, items: [] })
   })
 
   it('в общий список не попадает и в архив не уходит', async () => {
@@ -149,7 +149,7 @@ describe('список «Сегодня»', () => {
     )
   })
 
-  it('день отметки есть только у списка «Сегодня»', async () => {
+  it('день отметки есть только у Focus', async () => {
     const list = await createNote({ kind: 'list' })
     const item = await addNoteItem({ noteId: list.id, title: 'один' })
 

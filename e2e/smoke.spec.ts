@@ -34,6 +34,35 @@ const cards = (page: Page, list: string) => column(page, list).locator('article'
 
 const cardTitle = (card: Locator) => card.locator('p').first().innerText()
 
+test('редактировать текущий Focus из прошедшего дня', async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('button', { name: 'Назад', exact: true }).click()
+  await page.getByRole('button', { name: 'Заметки', exact: true }).click()
+
+  const focus = page.getByRole('region', { name: 'Focus', exact: true })
+  await expect(focus.getByRole('heading', { name: 'Focus' })).toBeVisible()
+  await expect(focus.getByText('В этот день пунктов ещё не было.')).toBeVisible()
+  await focus.getByRole('button', { name: 'Редактировать Focus' }).press('Enter')
+  await expect(focus.getByText('Состав на сегодня')).toBeVisible()
+
+  await focus.getByRole('button', { name: '+ Новый пункт' }).click()
+  const input = focus.getByRole('textbox', { name: 'Новый пункт' })
+  await input.fill('Пройтись')
+  await input.press('Enter')
+  await focus.getByRole('button', { name: 'Переименовать пункт «Пройтись»' }).press('Enter')
+  const rename = focus.getByRole('textbox', { name: 'Текст пункта' })
+  await rename.fill('Пройтись утром')
+  await rename.press('Enter')
+  await expect(focus.getByRole('button', { name: 'Переименовать пункт «Пройтись утром»' })).toBeVisible()
+
+  await focus.getByRole('button', { name: 'Готово' }).click()
+  await expect(focus.getByText('В этот день пунктов ещё не было.')).toBeVisible()
+  await focus.getByRole('button', { name: 'Редактировать Focus' }).click()
+  const remove = focus.getByRole('button', { name: 'Удалить пункт «Пройтись утром»' })
+  await remove.press('Enter')
+  await expect(remove).toHaveCount(0)
+})
+
 /**
  * Порог сенсора — 5 пикселей, и промежуточные шаги обязательны: одним прыжком мыши
  * dnd-kit жест за перетаскивание не считает.

@@ -2,7 +2,6 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { Popover } from 'radix-ui'
-import type { SyntheticEvent } from 'react'
 import { Failure } from '@/components/board/Failure'
 import { dailyStatsQuery } from '@/lib/notes-query'
 import type { DayState } from '@/server/services/daily'
@@ -29,19 +28,12 @@ function daysWord(count: number): string {
   return tail === 1 ? 'день' : tail >= 2 && tail <= 4 ? 'дня' : 'дней'
 }
 
-// всплывашка живёт в портале, но React ведёт события по дереву компонентов: без этого
-// щелчок по ней раскрывал бы список «Сегодня» в правку
-const keep = (event: SyntheticEvent) => event.stopPropagation()
-
-/** Статистика списка «Сегодня»: год по дням, как сетка вкладов на GitHub. */
 export function DailyStats() {
   return (
     <Popover.Root>
       <Popover.Trigger
         aria-label="Статистика выполнения"
         title="Статистика выполнения"
-        onClick={keep}
-        onKeyDown={keep}
         className="btn-quiet grid size-6 shrink-0 place-items-center p-0 text-fog-dim data-[state=open]:text-done"
       >
         <svg
@@ -62,8 +54,6 @@ export function DailyStats() {
         <Popover.Content
           align="end"
           sideOffset={8}
-          onClick={keep}
-          onKeyDown={keep}
           collisionPadding={16}
           className="surface-menu z-50 w-max max-w-[calc(100vw-2rem)] p-4 outline-none"
         >
