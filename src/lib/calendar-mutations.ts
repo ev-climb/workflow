@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { sendJson } from './api-client'
+import type { RepeatRule } from './calendar-repeat'
 import { calendarRoots } from './calendar-query'
 import type { EventWriteResult } from '@/server/services/google-events'
 import type { TaskSlot, TaskWriteResult } from '@/server/services/google-tasks'
@@ -28,10 +29,16 @@ export type NewEvent = {
   title: string
   description?: string
   times: EventTimesInput
+  repeat?: RepeatRule
 }
 
 export const useCreateEvent = () =>
   useCalendarChange((draft: NewEvent) => sendJson('POST', '/api/calendar/events', draft))
+
+export const useSetEventRepeat = (id: string) =>
+  useCalendarChange((repeat: RepeatRule) =>
+    sendJson<EventWriteResult>('PUT', `/api/calendar/events/${id}/repeat`, { repeat }),
+  )
 
 export const useSetEventTimes = () =>
   useCalendarChange(({ id, times }: { id: string; times: EventTimesInput }) =>
@@ -85,10 +92,16 @@ export type NewTask = {
   notes?: string
   due: string
   slot?: TaskSlot
+  repeat?: RepeatRule
 }
 
 export const useCreateTask = () =>
   useCalendarChange((draft: NewTask) => sendJson('POST', '/api/calendar/tasks', draft))
+
+export const useSetTaskRepeat = (id: string) =>
+  useCalendarChange((repeat: RepeatRule | null) =>
+    sendJson<{ taskId: string }>('PUT', `/api/calendar/tasks/${id}/repeat`, { repeat }),
+  )
 
 /** Правка задачи Google полями панели: уходит только то, что действительно правили. */
 export type TaskEdit = {

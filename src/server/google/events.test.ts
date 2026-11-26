@@ -217,6 +217,29 @@ describe('запись события обратно', () => {
     expect(JSON.parse(init.body)).toEqual({ summary: 'Созвон' })
   })
 
+  it('передаёт правило повтора и часовой пояс для разворачивания серии', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(answer({ id: 'e1', recurrence: ['RRULE:FREQ=DAILY'] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const response = await patchEvent('ya29.access', 'me@gmail.com', 'e1', {
+      recurrence: ['RRULE:FREQ=DAILY'],
+      times: {
+        allDay: false,
+        startsAt: new Date('2026-09-02T09:00:00Z'),
+        endsAt: new Date('2026-09-02T10:00:00Z'),
+        startDate: null,
+        endDate: null,
+      },
+    }, '"41"')
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      recurrence: ['RRULE:FREQ=DAILY'],
+      start: { dateTime: '2026-09-02T09:00:00.000Z', timeZone: 'Europe/Moscow' },
+      end: { dateTime: '2026-09-02T10:00:00.000Z', timeZone: 'Europe/Moscow' },
+    })
+    expect(response.seriesMaster).toBe(true)
+  })
+
   it('без etag заголовка If-Match нет', async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer({ id: 'e1' }))
     vi.stubGlobal('fetch', fetchMock)

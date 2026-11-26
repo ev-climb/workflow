@@ -19,6 +19,7 @@ import {
   highlightList,
   listBoards,
   moveList,
+  renameBoard,
   restoreList,
   setBoardColor,
 } from './boards.ts'
@@ -219,6 +220,23 @@ describe('списки', () => {
     const board = await createBoard({ title: 'Доска' })
     const list = await createList({ boardId: board.id, title: 'Список' })
     await expect(restoreList(list.id)).rejects.toThrow(NotFoundError)
+  })
+})
+
+describe('название доски', () => {
+  it('меняется с обрезкой пробелов, пустое не принимается', async () => {
+    const board = await createBoard({ title: 'Доска' })
+
+    expect((await renameBoard(board.id, '  Работа  ')).title).toBe('Работа')
+    expect((await getBoard(board.id)).title).toBe('Работа')
+    await expect(renameBoard(board.id, '   ')).rejects.toBeInstanceOf(InvalidInputError)
+  })
+
+  it('архивную доску не переименовывают', async () => {
+    const board = await createBoard({ title: 'Доска' })
+    await archiveBoard(board.id)
+
+    await expect(renameBoard(board.id, 'Другая')).rejects.toBeInstanceOf(NotFoundError)
   })
 })
 

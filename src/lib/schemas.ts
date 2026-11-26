@@ -1,3 +1,4 @@
+import { WEEKDAYS } from './calendar-repeat.ts'
 /**
  * Схемы входа. Лежат отдельно от `http.ts`, потому что их читает и MCP-сервер, а он
  * поднимается вне Next: за `NextResponse` в стороннем процессе тянется полфреймворка.
@@ -9,8 +10,12 @@ export const titleBody = z.object({ title: z.string() })
 
 /** Возврата доски из архива нет: принимается только отправка туда. Цвет сверяет сервис. */
 export const boardPatchBody = z.union(
-  [z.object({ archived: z.literal(true) }), z.object({ color: z.string() })],
-  { error: 'ожидается {archived: true} или {color}' },
+  [
+    z.object({ archived: z.literal(true) }),
+    z.object({ color: z.string() }),
+    z.object({ title: z.string() }),
+  ],
+  { error: 'ожидается {archived: true}, {color} или {title}' },
 )
 
 /**
@@ -123,6 +128,17 @@ const eventTimes = z.union(
   { error: 'ожидается {allDay, startDate, endDate} или {allDay, startsAt, endsAt}' },
 )
 
+export const repeatRule = z.discriminatedUnion('frequency', [
+  z.object({ frequency: z.literal('daily') }),
+  z.object({
+    frequency: z.literal('weekly'),
+    days: z.array(z.enum(WEEKDAYS)).min(1).max(7),
+  }),
+])
+
+export const eventRepeatBody = z.object({ repeat: repeatRule })
+export const taskRepeatBody = z.object({ repeat: repeatRule.nullable() })
+
 /**
  * Новое событие: календарь, название и время. Название сервис сам обрежет, описание
  * переведёт в разметку. Без описания поле не передаётся вовсе.
@@ -132,6 +148,7 @@ export const eventBody = z.object({
   title: z.string(),
   description: z.string().nullable().optional(),
   times: eventTimes,
+  repeat: repeatRule.optional(),
 })
 
 /** Правка события: название, описание, время — по отдельности или вместе. */
@@ -176,6 +193,7 @@ export const taskBody = z.object({
   notes: z.string().nullable().optional(),
   due: z.string().nullable().optional(),
   slot: taskSlot.optional(),
+  repeat: repeatRule.optional(),
 })
 
 /**

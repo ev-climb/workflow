@@ -134,6 +134,13 @@
       "when": 1790064510190,
       "tag": "0018_thankful_phantom_reporter",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795668769347,
+      "tag": "0019_mysterious_gladiator",
+      "breakpoints": true
     }
   ]
 }

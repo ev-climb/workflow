@@ -32,7 +32,12 @@ export function CalendarChoice({
   return (
     <div>
       <p className="mb-1 text-xs text-fog-dim">Календарь</p>
-      <Select.Root value={value ?? undefined} onValueChange={onChange}>
+      <Select.Root
+        value={value ?? ''}
+        onValueChange={(id) => {
+          if (id) onChange(id)
+        }}
+      >
         <Select.Trigger aria-label="Календарь" disabled={!options.length} className={TRIGGER}>
           <Select.Value
             placeholder={calendars.isPending ? 'Читаем календари…' : 'Календарей нет'}
@@ -86,7 +91,12 @@ export function TaskListChoice({
   return (
     <div>
       <p className="mb-1 text-xs text-fog-dim">Список задач</p>
-      <Select.Root value={value ?? undefined} onValueChange={onChange}>
+      <Select.Root
+        value={value ?? ''}
+        onValueChange={(id) => {
+          if (id) onChange(id)
+        }}
+      >
         <Select.Trigger aria-label="Список задач" disabled={!options.length} className={TRIGGER}>
           <Select.Value placeholder={lists.isPending ? 'Читаем списки…' : 'Списков задач нет'} />
           <Select.Icon className="text-fog-dim">▾</Select.Icon>

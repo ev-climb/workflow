@@ -13,14 +13,14 @@ import { TOOLS } from './tools.ts'
 
 vi.mock('../google/events.ts', async (importActual) => {
   const actual = await importActual<typeof import('../google/events.ts')>()
-  return { ...actual, insertEvent: vi.fn() }
+  return { ...actual, insertEvent: vi.fn(), deleteEvent: vi.fn() }
 })
 vi.mock('../services/google-accounts.ts', async (importActual) => {
   const actual = await importActual<typeof import('../services/google-accounts.ts')>()
   return { ...actual, accessTokenFor: vi.fn() }
 })
 
-const { insertEvent } = vi.mocked(await import('../google/events.ts'))
+const { insertEvent, deleteEvent } = vi.mocked(await import('../google/events.ts'))
 const { accessTokenFor } = vi.mocked(await import('../services/google-accounts.ts'))
 
 type Json = Record<string, unknown>
@@ -292,6 +292,42 @@ describe('события календаря', () => {
       .insert(calendarEvents)
       .values({ calendarId: calendar.id, googleEventId: 'e1', title: 'Созвон', ...values })
   }
+
+  it('календари отдают внутренний id и доступность записи без секретов', async () => {
+    await calendarWith({
+      startsAt: new Date('2026-09-02T09:00:00Z'),
+      endsAt: new Date('2026-09-02T10:00:00Z'),
+    })
+
+    const calendars = (await call('list_calendars', {})) as Json[]
+
+    expect(calendars).toHaveLength(1)
+    expect(calendars[0]).toMatchObject({ title: 'Личный', writable: true })
+    expect(Object.keys(calendars[0]).sort()).toEqual(
+      ['id', 'accountId', 'title', 'visible', 'writable'].sort(),
+    )
+    expect(calendars[0].id).toEqual(expect.any(String))
+  })
+
+  it('событие читается отдельно, а удаление отражается в Google и локальной выдаче', async () => {
+    await calendarWith({
+      startsAt: new Date('2026-09-02T09:00:00Z'),
+      endsAt: new Date('2026-09-02T10:00:00Z'),
+    })
+    const [event] = await db.select({ id: calendarEvents.id }).from(calendarEvents)
+    accessTokenFor.mockResolvedValue('ya29.access')
+    deleteEvent.mockResolvedValue(undefined)
+
+    expect(await call('get_event', { eventId: event.id })).toMatchObject({
+      id: event.id,
+      title: 'Созвон',
+      from: '2026-09-02 12:00',
+    })
+    expect(await call('delete_event', { eventId: event.id })).toEqual({ eventId: event.id })
+    expect(deleteEvent).toHaveBeenCalledWith('ya29.access', 'me@gmail.com', 'e1')
+    await expect(call('get_event', { eventId: event.id })).rejects.toBeInstanceOf(NotFoundError)
+    expect(await call('list_events', { from: '2026-09-02', to: '2026-09-02' })).toEqual([])
+  })
 
   it('событие со временем отдаётся московскими моментами', async () => {
     await calendarWith({

@@ -19,7 +19,7 @@ import {
 import { useMoveTimeBlock, useSetEventTimes, useSetTaskSlot } from '@/lib/calendar-mutations'
 import type { CalendarEventView, TimeBlockView } from '@/lib/calendar-view'
 import type { CalendarTask } from '@/server/services/google-tasks'
-import { cardHref, type OpenHandler, type TaskOpenHandler } from './grid'
+import { cardHref, isOnOpener, type OpenHandler, type TaskOpenHandler } from './grid'
 
 type Drag = {
   kind: DragKind
@@ -29,6 +29,8 @@ type Drag = {
   range: Range
   /** Минута, за которую взялись: сдвиг блока считается от неё, а не от его начала. */
   grabbed: number
+  /** Взялись за название: только такой щелчок открывает блок. */
+  opens: boolean
 }
 
 /** Удержание в записи: метка отличает его от нового удержания той же цели. */
@@ -137,7 +139,8 @@ export function useGridDrag(input: {
 
     const grabbed = minutesIn(column, event.clientY)
     const range = kind === 'select' ? selection(base.day, grabbed, grabbed) : base
-    const start: Drag = { kind, target: dragging, base, range, grabbed }
+    const opens = isOnOpener(event)
+    const start: Drag = { kind, target: dragging, base, range, grabbed, opens }
 
     // палец сначала листает сетку: жест начинается, только если его подержали на месте
     if (event.pointerType === 'touch') {
@@ -187,12 +190,12 @@ export function useGridDrag(input: {
   }
 
   /** Выделение отпустили или блок отпустили там же, где взяли: это щелчок, а не правка времени. */
-  function click({ kind, range, target }: Drag) {
+  function click({ kind, range, target, opens }: Drag) {
     if (kind === 'select') {
       onSelect(range)
       return
     }
-    if (!target) return
+    if (!target || !opens) return
 
     if (target.type === 'event') {
       const clicked = events.find((one) => one.id === target.id)

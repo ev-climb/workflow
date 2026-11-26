@@ -119,7 +119,7 @@ export async function applyEvents(
 
   for (const event of lastPerKey(events, (event) => event.googleEventId)) {
     if (event.status === 'cancelled') gone.push(event)
-    else if (event.times) live.push({ ...event, times: event.times })
+    else if (event.times && !event.seriesMaster) live.push({ ...event, times: event.times })
     else skipped += 1
   }
 

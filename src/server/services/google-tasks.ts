@@ -1,8 +1,9 @@
 import { and, asc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import { DEFAULT_CALENDAR_COLOR } from '../../lib/calendar-colors.ts'
+import type { RepeatRule } from '../../lib/calendar-repeat.ts'
 import { isDay } from '../../lib/dates.ts'
 import { db } from '../db/client.ts'
-import { googleAccounts, googleTaskLists, googleTasks } from '../db/schema.ts'
+import { googleAccounts, googleTaskLists, googleTasks, taskRepeatSeries } from '../db/schema.ts'
 import {
   type GoogleTask,
   type TaskPatch,
@@ -12,11 +13,13 @@ import {
   insertTask,
   patchTask,
 } from '../google/tasks.ts'
+import { publishCalendarChanged } from './board-events.ts'
 import { parseDayWindow } from './day-window.ts'
 import { ConflictError, InvalidInputError, NotFoundError } from './errors.ts'
 import { accessTokenFor } from './google-accounts.ts'
 import { writeThroughEtag } from './google-shared.ts'
 import { applyTasks } from './google-tasks-sync.ts'
+import { createTaskSeries, ensureTaskOccurrences, firstTaskOccurrence } from './task-repeat.ts'
 
 export type CalendarTask = {
   id: string
@@ -33,6 +36,7 @@ export type CalendarTask = {
   startTime: string | null
   endTime: string | null
   completed: boolean
+  repeating?: true
 }
 
 /** Задача изнутри, для панели правки: то же, что в сетке, плюс заметки и список. */
@@ -41,6 +45,7 @@ export type CalendarTaskDetails = CalendarTask & {
   taskListTitle: string
   /** Ссылка на задачу в веб-интерфейсе Google. */
   webViewLink: string | null
+  repeat?: { rule: RepeatRule; stopped: boolean }
 }
 
 /** Список задач для выбора при создании: своего цвета у списка нет, красится аккаунтом. */
@@ -62,6 +67,7 @@ export type TaskDraft = {
   notes?: string | null
   due?: string | null
   slot?: TaskSlot
+  repeat?: RepeatRule
 }
 
 export type TaskChanges = {
@@ -88,6 +94,7 @@ const LISTED = {
   startTime: googleTasks.startTime,
   endTime: googleTasks.endTime,
   status: googleTasks.status,
+  repeatSeriesId: googleTasks.repeatSeriesId,
 }
 
 const DETAILED = {
@@ -95,6 +102,8 @@ const DETAILED = {
   notes: googleTasks.notes,
   taskListTitle: googleTaskLists.title,
   webViewLink: googleTasks.webViewLink,
+  weekdays: taskRepeatSeries.weekdays,
+  throughDay: taskRepeatSeries.throughDay,
 }
 
 const alive = () => and(isNull(googleTasks.deletedAt), isNull(googleTaskLists.deletedAt))
@@ -105,18 +114,20 @@ const clockOf = (value: string | null) => value?.slice(0, 5) ?? null
 type Summarizable = {
   color: string | null
   status: string
+  repeatSeriesId: string | null
   startTime: string | null
   endTime: string | null
 }
 
 function summarize<T extends Summarizable>(row: T) {
-  const { status, ...rest } = row
+  const { status, repeatSeriesId, ...rest } = row
   return {
     ...rest,
     color: rest.color ?? DEFAULT_CALENDAR_COLOR,
     startTime: clockOf(rest.startTime),
     endTime: clockOf(rest.endTime),
     completed: status === 'completed',
+    ...(repeatSeriesId ? { repeating: true as const } : {}),
   }
 }
 
@@ -127,6 +138,7 @@ function summarize<T extends Summarizable>(row: T) {
  */
 export async function listTasks(from: string, to: string): Promise<CalendarTask[]> {
   const window = parseDayWindow(from, to)
+  await ensureTaskOccurrences(window.from, window.to)
 
   const rows = await db
     .select(LISTED)
@@ -152,10 +164,17 @@ export async function getTask(id: string): Promise<CalendarTaskDetails> {
     .from(googleTasks)
     .innerJoin(googleTaskLists, eq(googleTaskLists.id, googleTasks.taskListId))
     .innerJoin(googleAccounts, eq(googleAccounts.id, googleTasks.accountId))
+    .leftJoin(taskRepeatSeries, eq(taskRepeatSeries.id, googleTasks.repeatSeriesId))
     .where(and(eq(googleTasks.id, id), alive()))
   if (!row) throw new NotFoundError(`задачи ${id} нет`)
 
-  return { ...summarize(row), due: row.due as string }
+  const { weekdays, throughDay, ...task } = row
+  const rule: RepeatRule = weekdays ? { frequency: 'weekly', days: weekdays } : { frequency: 'daily' }
+  return {
+    ...summarize(task),
+    due: task.due as string,
+    ...(task.repeatSeriesId ? { repeat: { rule, stopped: throughDay !== null } } : {}),
+  }
 }
 
 /** Списки задач всех аккаунтов. Погашенные не предлагаются: писать в них уже некуда. */
@@ -249,7 +268,7 @@ async function locateTask(id: string) {
     })
     .from(googleTasks)
     .innerJoin(googleTaskLists, eq(googleTaskLists.id, googleTasks.taskListId))
-    .where(eq(googleTasks.id, id))
+    .where(and(eq(googleTasks.id, id), isNull(googleTaskLists.deletedAt)))
   if (!task || task.deletedAt) throw new NotFoundError(`задачи ${id} нет`)
 
   return task
@@ -276,6 +295,22 @@ async function setSlot(id: string, slot: TaskSlot): Promise<void> {
     .where(eq(googleTasks.id, id))
 }
 
+async function updateLocalTask(id: string, patch: TaskPatch, slot: TaskSlot | undefined) {
+  const [updated] = await db.update(googleTasks).set({
+    title: patch.title,
+    notes: patch.notes,
+    due: patch.due,
+    startTime: slot === undefined ? undefined : slot?.startTime ?? null,
+    endTime: slot === undefined ? undefined : slot?.endTime ?? null,
+    status: patch.completed === undefined ? undefined : patch.completed ? 'completed' : 'needsAction',
+    completedAt: patch.completed === undefined ? undefined : patch.completed ? new Date() : null,
+    updatedAt: new Date(),
+  }).where(and(eq(googleTasks.id, id), isNull(googleTasks.deletedAt))).returning({ id: googleTasks.id })
+  if (!updated) throw new NotFoundError(`задачи ${id} нет`)
+  publishCalendarChanged()
+  return { taskId: id, conflict: false, goneInGoogle: false }
+}
+
 /**
  * Правка задачи в Google, и отметка выполнения идёт тем же путём. Разрешение конфликта
  * на `412` общее с событиями — оно в `writeThroughEtag`.
@@ -291,6 +326,9 @@ export async function updateTask(id: string, changes: TaskChanges): Promise<Task
     throw new InvalidInputError('время задачи без срока держать не на чем')
   }
 
+  const googleTaskId = task.googleTaskId
+  if (googleTaskId === null) return updateLocalTask(id, patch, slot)
+
   // правили одни часы: в Google идти незачем, там их нет и не будет
   if (Object.keys(patch).length === 0) {
     if (slot !== undefined) await setSlot(id, slot)
@@ -301,16 +339,16 @@ export async function updateTask(id: string, changes: TaskChanges): Promise<Task
 
   const written = await writeThroughEtag({
     subject: { of: 'задачи', gone: 'задача стёрта в Google', edited: 'задачу' },
-    googleId: task.googleTaskId,
+    googleId: googleTaskId,
     fields: Object.keys(patch),
     etag: task.etag,
     mismatch: TaskEtagMismatchError,
-    patch: (etag) => patchTask(accessToken, task.googleTaskListId, task.googleTaskId, patch, etag),
-    fetch: () => fetchTask(accessToken, task.googleTaskListId, task.googleTaskId),
+    patch: (etag) => patchTask(accessToken, task.googleTaskListId, googleTaskId, patch, etag),
+    fetch: () => fetchTask(accessToken, task.googleTaskListId, googleTaskId),
     apply: async (remote) => {
       await applyTasks(task.accountId, task.taskListId, [remote])
     },
-    gone: () => goneTask(task.googleTaskId),
+    gone: () => goneTask(googleTaskId),
   })
 
   // часы пишутся после Google: отказ в записи дня не должен оставлять их на новом месте,
@@ -349,6 +387,25 @@ export async function createTask(taskListId: string, draft: TaskDraft): Promise<
     .where(eq(googleTaskLists.id, taskListId))
   if (!list || list.deletedAt) throw new NotFoundError(`списка задач ${taskListId} нет`)
 
+  if (draft.repeat) {
+    const { due } = patch
+    if (!due) throw new InvalidInputError('для повтора у задачи должен быть срок')
+    const rule = draft.repeat
+    const occurrence = await db.transaction(async (tx) => {
+      const series = await createTaskSeries(tx, {
+        taskListId,
+        title: patch.title,
+        notes: patch.notes,
+        startDay: due,
+        startTime: slot?.startTime,
+        endTime: slot?.endTime,
+      }, rule)
+      return firstTaskOccurrence(tx, series, list.accountId, rule)
+    })
+    publishCalendarChanged()
+    return { taskId: occurrence.id }
+  }
+
   const accessToken = await accessTokenFor(list.accountId)
   const created = await insertTask(accessToken, list.googleTaskListId, patch)
   await applyTasks(list.accountId, list.id, [created])
@@ -376,6 +433,13 @@ export async function createTask(taskListId: string, draft: TaskDraft): Promise<
  */
 export async function removeTask(id: string): Promise<{ taskId: string }> {
   const task = await locateTask(id)
+  if (task.googleTaskId === null) {
+    await db.update(googleTasks).set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(eq(googleTasks.id, id))
+    publishCalendarChanged()
+    return { taskId: id }
+  }
+
   const accessToken = await accessTokenFor(task.accountId)
 
   await deleteTask(accessToken, task.googleTaskListId, task.googleTaskId)

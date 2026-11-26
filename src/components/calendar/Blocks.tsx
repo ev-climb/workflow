@@ -14,6 +14,7 @@ import {
   DAY_PX,
   TIME_VISIBLE_PX,
   cardHref,
+  isOnOpener,
   type OpenHandler,
   type TaskOpenHandler,
 } from './grid'
@@ -98,20 +99,22 @@ export function TimeBlockChip({
         onClick={(pointer) => {
           // мышь на подвижном блоке ведёт `finish`: он один отличает щелчок от переноса
           pointer.preventDefault()
-          if (base && pointer.detail !== 0) return
-          router.push(cardHref(block.cardId))
+          if (pointer.detail === 0 || (!base && isOnOpener(pointer))) {
+            router.push(cardHref(block.cardId))
+          }
         }}
         title={`Время под карточку ${time}${block.calendarId ? ', видно в Google' : ''}: ${block.cardTitle} — ${block.boardTitle}`}
-        className={`block h-full min-w-0 flex-1 overflow-hidden text-left text-[10px] leading-tight text-fog-muted outline-none focus-visible:ring-1 focus-visible:ring-accent-line ${
-          base ? 'cursor-grab active:cursor-grabbing' : ''
-        }`}
+        className="block h-full min-w-0 flex-1 cursor-default overflow-hidden text-left text-[10px] leading-tight text-fog-muted outline-none focus-visible:ring-1 focus-visible:ring-accent-line"
       >
         {height >= TIME_VISIBLE_PX ? (
           <span className="block truncate font-mono text-[9.5px] text-(--tint) tabular-nums">
             {time}
           </span>
         ) : null}
-        <span className={`block truncate font-medium ${done ? 'text-fog-faint line-through' : ''}`}>
+        <span
+          data-opener
+          className={`block w-fit max-w-full cursor-pointer truncate font-medium ${done ? 'text-fog-faint line-through' : ''}`}
+        >
           {block.cardTitle}
         </span>
       </a>
@@ -141,6 +144,7 @@ export function TaskBlock({
   title,
   color,
   completed,
+  repeating,
   day,
   onGrab,
   onOpen,
@@ -150,6 +154,7 @@ export function TaskBlock({
   title: string | null
   color: string
   completed: boolean
+  repeating?: boolean
   /** День колонки; у зеркала его нет — оно не тащится. */
   day?: string
   onGrab?: GrabHandler
@@ -167,7 +172,7 @@ export function TaskBlock({
 
   return (
     <div
-      className="absolute flex items-start gap-1 overflow-hidden rounded-[11px] px-1.5 py-0.5 text-[10px] leading-tight shadow-[0_6px_18px_rgb(0_0_0/0.3)]"
+      className="absolute flex items-start gap-1 overflow-hidden rounded-[11px] px-1.5 py-0.5 text-[10px] leading-tight shadow-[0_6px_18px_rgb(0_0_0/0.3)] transition-[filter] hover:brightness-110"
       style={{
         ...box(placed),
         border: `1px solid ${color}66`,
@@ -192,23 +197,26 @@ export function TaskBlock({
         }
         onClick={(pointer) => {
           // мышь на подвижном блоке ведёт `finish`: он один отличает щелчок от переноса
-          if (base && pointer.detail !== 0) return
-          onOpen({ id: taskId, title })
+          if (pointer.detail === 0 || (!base && isOnOpener(pointer))) {
+            onOpen({ id: taskId, title })
+          }
         }}
         title={`Задача: ${time} ${shown}`}
-        className={`min-w-0 flex-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-accent-line ${
-          base ? 'cursor-grab active:cursor-grabbing' : ''
-        }`}
+        className="flex min-w-0 flex-1 flex-col self-stretch text-left outline-none focus-visible:ring-1 focus-visible:ring-accent-line"
       >
         {height >= TIME_VISIBLE_PX ? (
           <span className="block truncate font-mono text-[9.5px] text-white/70 tabular-nums">
             {time}
           </span>
         ) : null}
-        <span
-          className={`block truncate font-medium ${done ? 'text-fog-faint line-through' : 'text-fog'}`}
-        >
-          {shown}
+        <span className="flex max-w-full items-center gap-1">
+          {repeating ? <RepeatMark /> : null}
+          <span
+            data-opener
+            className={`cursor-pointer truncate font-medium ${done ? 'text-fog-faint line-through' : 'text-fog'}`}
+          >
+            {shown}
+          </span>
         </span>
       </button>
 
@@ -241,7 +249,7 @@ export function EventBlock({
    * клавиатура (`detail` нулевой), либо блок, который не тащится вовсе.
    */
   function open(pointer: React.MouseEvent) {
-    if (pointer.detail === 0 || !base) onOpen(event)
+    if (pointer.detail === 0 || (!base && isOnOpener(pointer))) onOpen(event)
   }
 
   return (
@@ -249,9 +257,7 @@ export function EventBlock({
       type="button"
       onPointerDown={base ? (pointer) => onGrab(pointer, 'move', base, target) : undefined}
       onClick={open}
-      className={`absolute overflow-hidden rounded-[11px] px-[9px] py-[3px] text-left text-[10px] leading-tight text-fog shadow-[0_6px_18px_rgb(0_0_0/0.3)] outline-none transition-[transform,box-shadow,filter] duration-300 ease-[var(--ease-glide)] hover:translate-x-[3px] hover:brightness-110 hover:shadow-[0_10px_26px_rgb(0_0_0/0.45)] focus-visible:ring-1 focus-visible:ring-accent-line motion-reduce:transition-none ${
-        base ? 'cursor-grab active:cursor-grabbing' : ''
-      }`}
+      className="absolute overflow-hidden rounded-[11px] px-[9px] py-[3px] text-left text-[10px] leading-tight text-fog shadow-[0_6px_18px_rgb(0_0_0/0.3)] outline-none transition-[filter] hover:brightness-110 focus-visible:ring-1 focus-visible:ring-accent-line"
       style={{
         ...box(placed),
         border: `1px solid ${event.color}66`,
@@ -266,7 +272,9 @@ export function EventBlock({
       ) : null}
       <span className="flex items-center gap-1">
         {event.recurringEventId ? <RepeatMark /> : null}
-        <span className="truncate font-medium">{title}</span>
+        <span data-opener className="cursor-pointer truncate font-medium">
+          {title}
+        </span>
       </span>
 
       <Handles base={base} height={height} target={target} onGrab={onGrab} />

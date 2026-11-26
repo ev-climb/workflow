@@ -1,6 +1,6 @@
 // инвариант 3: в базе UTC, на экране Europe/Moscow. Часовой пояс задан явно и здесь же —
 // иначе сервер и браузер отрисовали бы разное время и гидратация разошлась бы
-const ZONE = 'Europe/Moscow'
+export const MOSCOW_ZONE = 'Europe/Moscow'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -10,7 +10,7 @@ export function isDay(value: string): boolean {
 }
 
 const SAME_YEAR = new Intl.DateTimeFormat('ru-RU', {
-  timeZone: ZONE,
+  timeZone: MOSCOW_ZONE,
   day: 'numeric',
   month: 'short',
   hour: '2-digit',
@@ -18,20 +18,20 @@ const SAME_YEAR = new Intl.DateTimeFormat('ru-RU', {
 })
 
 const SAME_YEAR_DAY = new Intl.DateTimeFormat('ru-RU', {
-  timeZone: ZONE,
+  timeZone: MOSCOW_ZONE,
   day: 'numeric',
   month: 'short',
 })
 
 const OTHER_YEAR = new Intl.DateTimeFormat('ru-RU', {
-  timeZone: ZONE,
+  timeZone: MOSCOW_ZONE,
   day: 'numeric',
   month: 'short',
   year: 'numeric',
 })
 
 const yearIn = (date: Date) =>
-  new Intl.DateTimeFormat('ru-RU', { timeZone: ZONE, year: 'numeric' }).format(date)
+  new Intl.DateTimeFormat('ru-RU', { timeZone: MOSCOW_ZONE, year: 'numeric' }).format(date)
 
 /** Момент на экране: время внутри текущего года, одна дата — за его пределами. */
 export function formatMoment(iso: string, now = new Date()): string {
@@ -46,7 +46,7 @@ export function formatDue(iso: string, hasTime: boolean, now = new Date()): stri
   return yearIn(date) === yearIn(now) ? SAME_YEAR_DAY.format(date) : OTHER_YEAR.format(date)
 }
 
-const STAMP = new Intl.DateTimeFormat('ru-RU', { timeZone: ZONE, day: '2-digit', month: '2-digit' })
+const STAMP = new Intl.DateTimeFormat('ru-RU', { timeZone: MOSCOW_ZONE, day: '2-digit', month: '2-digit' })
 
 /** Короткая отметка «02.09» для угла заметки. За пределами года — с годом. */
 export function formatStamp(iso: string, now = new Date()): string {
@@ -57,7 +57,7 @@ export function formatStamp(iso: string, now = new Date()): string {
 
 // `en-CA` даёт дату как ГГГГ-ММ-ДД, `h23` — полночь как 00, а не как 24
 const PARTS = new Intl.DateTimeFormat('en-CA', {
-  timeZone: ZONE,
+  timeZone: MOSCOW_ZONE,
   hourCycle: 'h23',
   year: 'numeric',
   month: '2-digit',

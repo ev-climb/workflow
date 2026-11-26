@@ -9,12 +9,14 @@ import {
   useEditEvent,
   useEventToTask,
   useRemoveEvent,
+  useSetEventRepeat,
   type EventEdit,
 } from '@/lib/calendar-mutations'
 import { eventQuery } from '@/lib/calendar-query'
 import type { CalendarEventDetailsView, EventTimesInput } from '@/lib/calendar-view'
 import { momentInMoscow, moscowParts } from '@/lib/dates'
 import { KindSection } from './KindSection'
+import { RepeatEditor } from './RepeatFields'
 
 type Props = { eventId: string; title: string; onClose: () => void }
 
@@ -202,6 +204,7 @@ function EventForm({
   const [gone, setGone] = useState(false)
   const edit = useEditEvent(event.id)
   const remove = useRemoveEvent()
+  const repeat = useSetEventRepeat(event.id)
   const toTask = useEventToTask(event.id)
 
   // что уже записано: своя запись и правка, приехавшая из Google, двигают точку отсчёта.
@@ -313,7 +316,16 @@ function EventForm({
         ) : null}
       </section>
 
-      {event.recurringEventId ? <Series htmlLink={event.htmlLink} /> : null}
+      {event.recurringEventId ? (
+        <Series htmlLink={event.htmlLink} />
+      ) : event.taskId === null && draft.startDate && !problem ? (
+        <RepeatEditor
+          day={draft.startDate}
+          pending={repeat.isPending || edit.isPending}
+          error={repeat.error}
+          onSave={(rule) => repeat.mutate(rule, { onSuccess: onClose })}
+        />
+      ) : null}
 
       {event.taskId === null ? (
         <KindSection

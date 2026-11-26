@@ -125,7 +125,7 @@ function AllDayStripe({
       onClick={(pointer) => {
         if (pointer.detail === 0) onOpen(event)
       }}
-      className={`cursor-grab overflow-hidden rounded-lg px-1.5 text-left text-[10px] leading-[15px] font-medium text-fog outline-none transition-[filter] hover:brightness-110 focus-visible:ring-1 focus-visible:ring-accent-line active:cursor-grabbing ${
+      className={`overflow-hidden rounded-lg px-1.5 text-left text-[10px] leading-[15px] font-medium text-fog outline-none transition-[filter] hover:brightness-110 focus-visible:ring-1 focus-visible:ring-accent-line ${
         clippedStart ? 'rounded-l-none' : ''
       } ${clippedEnd ? 'rounded-r-none' : ''}`}
       style={{
@@ -138,7 +138,9 @@ function AllDayStripe({
     >
       <span className="flex items-center gap-1">
         {event.recurringEventId ? <RepeatMark /> : null}
-        <span className="truncate">{title}</span>
+        <span data-opener className="cursor-pointer truncate">
+          {title}
+        </span>
       </span>
     </button>
   )
@@ -179,7 +181,7 @@ function DueStripe({
         if (pointer.detail === 0) router.push(cardHref(due.id))
       }}
       title={`Срок${time ? ` ${time}` : ''}: ${due.title} — ${due.boardTitle}`}
-      className={`flex cursor-grab items-center gap-1 overflow-hidden rounded-lg border border-dashed px-1.5 text-[10px] leading-[12px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-accent-line active:cursor-grabbing ${
+      className={`flex cursor-default items-center gap-1 overflow-hidden rounded-lg border border-dashed px-1.5 text-[10px] leading-[12px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-accent-line ${
         overdue
           ? 'border-alarm-line text-alarm hover:bg-alarm-wash'
           : due.dueDone
@@ -198,7 +200,9 @@ function DueStripe({
         style={tint ? { borderColor: tint, backgroundColor: `${tint}66` } : undefined}
       />
       {time ? <span className="shrink-0 font-mono tabular-nums">{time}</span> : null}
-      <span className="truncate">{due.title}</span>
+      <span data-opener className="cursor-pointer truncate">
+        {due.title}
+      </span>
     </a>
   )
 }
@@ -229,7 +233,7 @@ function TaskStripe({
 
   return (
     <div
-      className={`flex items-center gap-1 overflow-hidden rounded-lg border px-1 text-[10px] leading-[12px] transition-colors ${
+      className={`flex items-center gap-1 overflow-hidden rounded-lg border px-1 text-[10px] leading-[12px] transition-colors hover:bg-white/6 ${
         done ? 'text-fog-faint line-through' : 'text-fog-muted'
       }`}
       style={{
@@ -257,9 +261,12 @@ function TaskStripe({
           if (pointer.detail === 0) onOpen(task)
         }}
         title={`Задача: ${title}`}
-        className="min-w-0 flex-1 cursor-grab truncate text-left outline-none transition-colors hover:text-fog focus-visible:ring-1 focus-visible:ring-accent-line active:cursor-grabbing"
+        className="flex min-w-0 flex-1 items-center gap-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-accent-line"
       >
-        {title}
+        {task.repeating ? <RepeatMark /> : null}
+        <span data-opener className="cursor-pointer truncate">
+          {title}
+        </span>
       </button>
     </div>
   )

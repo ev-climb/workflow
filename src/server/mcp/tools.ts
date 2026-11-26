@@ -21,7 +21,8 @@ import type {
   CalendarEventDetails,
   EventChanges,
 } from '../services/google-events.ts'
-import { createEvent, getEvent, listEvents, updateEvent } from '../services/google-events.ts'
+import { createEvent, getEvent, listEvents, removeEvent, updateEvent } from '../services/google-events.ts'
+import { listGoogleCalendars } from '../services/google-calendars.ts'
 import type { DayPlan } from '../services/plan.ts'
 import { planDay } from '../services/plan.ts'
 import type { TimeBlock } from '../services/time-blocks.ts'
@@ -196,6 +197,7 @@ export type ToolDef = {
   title: string
   description: string
   input: z.ZodType
+  readOnly?: true
   run: (raw: unknown) => Promise<unknown>
 }
 
@@ -206,7 +208,7 @@ export type ToolDef = {
  */
 function tool<S extends z.ZodType>(
   name: string,
-  meta: { title: string; description: string; input: S },
+  meta: { title: string; description: string; input: S; readOnly?: true },
   run: (input: z.output<S>) => Promise<unknown>,
 ): ToolDef {
   return {
@@ -214,6 +216,7 @@ function tool<S extends z.ZodType>(
     title: meta.title,
     description: meta.description,
     input: meta.input,
+    readOnly: meta.readOnly,
     run: async (raw) => {
       const parsed = meta.input.safeParse(raw)
       if (!parsed.success) throw new InvalidInputError(z.prettifyError(parsed.error))
@@ -228,6 +231,7 @@ export const TOOLS: ToolDef[] = [
   tool(
     'list_boards',
     {
+      readOnly: true,
       title: 'Доски',
       description: 'Список досок. Карточек и колонок не отдаёт — за ними get_board.',
       input: z.object({}),
@@ -238,6 +242,7 @@ export const TOOLS: ToolDef[] = [
   tool(
     'get_board',
     {
+      readOnly: true,
       title: 'Доска',
       description:
         'Колонки доски с карточками: идентификатор, заголовок, метки, срок, прогресс ' +
@@ -250,6 +255,7 @@ export const TOOLS: ToolDef[] = [
   tool(
     'get_card',
     {
+      readOnly: true,
       title: 'Карточка',
       description: 'Карточка целиком: описание, метки, чек-листы, срок и место на доске.',
       input: z.object({ cardId }),
@@ -260,6 +266,7 @@ export const TOOLS: ToolDef[] = [
   tool(
     'search_cards',
     {
+      readOnly: true,
       title: 'Поиск карточек',
       description:
         'Живые карточки по тексту (заголовок и описание), метке, доске и окну срока. ' +
@@ -361,8 +368,47 @@ export const TOOLS: ToolDef[] = [
   ),
 
   tool(
+    'list_calendars',
+    {
+      readOnly: true,
+      title: 'Доступные календари',
+      description:
+        'Календари подключённых аккаунтов: внутренний id для create_event, название, ' +
+        'accountId, видимость и возможность записи. Секреты аккаунтов не возвращаются.',
+      input: z.object({}),
+    },
+    async () => (await listGoogleCalendars()).map(({ id, accountId, title, visible, writable }) => ({
+      id, accountId, title, visible, writable,
+    })),
+  ),
+
+  tool(
+    'get_event',
+    {
+      readOnly: true,
+      title: 'Событие целиком',
+      description: 'Одно актуальное событие с описанием по внутреннему eventId; удалённое не возвращается.',
+      input: z.object({ eventId: z.uuid() }),
+    },
+    async ({ eventId }) => eventDetailsOut(await getEvent(eventId)),
+  ),
+
+  tool(
+    'delete_event',
+    {
+      title: 'Удалить событие',
+      description:
+        'Удаляет одно событие или вхождение в Google и отражает удаление в WorkFlow. ' +
+        'Соседние вхождения повторяющейся серии не удаляет.',
+      input: z.object({ eventId: z.uuid() }),
+    },
+    async ({ eventId }) => removeEvent(eventId),
+  ),
+
+  tool(
     'list_events',
     {
+      readOnly: true,
       title: 'События календаря',
       description:
         'События видимых календарей всех аккаунтов в окне московских дат вида 2026-09-02, ' +
@@ -437,7 +483,12 @@ export function registerTools(server: McpServer): void {
   for (const def of TOOLS) {
     server.registerTool(
       def.name,
-      { title: def.title, description: def.description, inputSchema: def.input },
+      {
+        title: def.title,
+        description: def.description,
+        inputSchema: def.input,
+        annotations: def.readOnly ? { readOnlyHint: true } : undefined,
+      },
       async (args: unknown) => {
         try {
           const result = await def.run(args)

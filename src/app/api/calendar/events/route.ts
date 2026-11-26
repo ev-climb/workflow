@@ -24,6 +24,7 @@ export async function POST(request: Request) {
     const created = await createEvent(body.calendarId, {
       title: body.title,
       times: toEventTimes(body.times),
+      repeat: body.repeat,
       ...(body.description === undefined ? {} : { description: body.description }),
     })
     return NextResponse.json(created, { status: 201 })

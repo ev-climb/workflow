@@ -356,6 +356,21 @@ export async function highlightList(listId: string, highlighted: boolean): Promi
   return list
 }
 
+export async function renameBoard(boardId: string, newTitle: string): Promise<BoardSummary> {
+  const name = title(newTitle, 'доска')
+
+  const [updated] = await db
+    .update(boards)
+    .set({ title: name, updatedAt: new Date() })
+    .where(and(eq(boards.id, boardId), isNull(boards.archivedAt)))
+    .returning(BOARD_SELECT)
+
+  if (!updated) throw new NotFoundError(`доски ${boardId} нет или она в архиве`)
+
+  publishBoardChanged(updated.id)
+  return updated
+}
+
 /** Цвет доски — из набора цветов меток: им на сетке окрашены её сроки и тайм-блоки. */
 export async function setBoardColor(boardId: string, color: string): Promise<BoardSummary> {
   if (!isLabelColor(color)) throw new InvalidInputError(`доска: цвета «${color}» нет в наборе`)

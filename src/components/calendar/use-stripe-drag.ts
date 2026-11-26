@@ -7,7 +7,7 @@ import { addDays } from '@/lib/calendar-grid'
 import { useSetEventTimes, useSetTaskDue } from '@/lib/calendar-mutations'
 import { stripeKey, type StripeDrag, type StripeTarget } from '@/lib/calendar-scene'
 import { moscowParts } from '@/lib/dates'
-import { DAY_CELLS, cardHref, type OpenHandler, type TaskOpenHandler } from './grid'
+import { DAY_CELLS, cardHref, isOnOpener, type OpenHandler, type TaskOpenHandler } from './grid'
 import { dayAtRow } from './use-day-columns'
 
 /** Полоса в записи: метка отличает её от нового удержания той же полосы. */
@@ -48,6 +48,8 @@ export function useStripeDrag(input: {
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(new Map())
   /** Метка записи: ответ прежнего запроса не должен снимать удержание, поставленное после. */
   const stamp = useRef(0)
+  /** Взялись за название: только такой щелчок открывает полосу. */
+  const opens = useRef(false)
   const setTimes = useSetEventTimes()
   const setTaskDue = useSetTaskDue()
   const moveDue = useMoveCardDue()
@@ -65,6 +67,7 @@ export function useStripeDrag(input: {
     if (!day) return
 
     event.currentTarget.setPointerCapture(event.pointerId)
+    opens.current = isOnOpener(event)
     setDrag({ target, from: day, day })
   }
 
@@ -82,7 +85,7 @@ export function useStripeDrag(input: {
 
     // отпустили в том же дне: это щелчок, а не перенос
     if (current.day === current.from) {
-      open(current.target)
+      if (opens.current) open(current.target)
       return
     }
     move(current)

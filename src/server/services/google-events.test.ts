@@ -11,7 +11,7 @@ import {
 import { EventEtagMismatchError, type GoogleEvent } from '../google/events.ts'
 import { DEFAULT_CALENDAR_COLOR } from '../../lib/calendar-colors.ts'
 import { ConflictError, ForbiddenError, InvalidInputError, NotFoundError } from './errors.ts'
-import { createEvent, getEvent, listEvents, removeEvent, updateEvent } from './google-events.ts'
+import { createEvent, getEvent, listEvents, removeEvent, setEventRepeat, updateEvent } from './google-events.ts'
 
 vi.mock('../google/events.ts', async (importActual) => {
   const actual = await importActual<typeof import('../google/events.ts')>()
@@ -19,6 +19,7 @@ vi.mock('../google/events.ts', async (importActual) => {
     ...actual,
     patchEvent: vi.fn(),
     fetchEvent: vi.fn(),
+    fetchEventInstances: vi.fn(),
     insertEvent: vi.fn(),
     deleteEvent: vi.fn(),
   }
@@ -28,7 +29,7 @@ vi.mock('./google-accounts.ts', async (importActual) => {
   return { ...actual, accessTokenFor: vi.fn() }
 })
 
-const { patchEvent, fetchEvent, insertEvent, deleteEvent } = vi.mocked(
+const { patchEvent, fetchEvent, fetchEventInstances, insertEvent, deleteEvent } = vi.mocked(
   await import('../google/events.ts'),
 )
 const { accessTokenFor } = vi.mocked(await import('./google-accounts.ts'))
@@ -460,6 +461,51 @@ describe('создание события в Google', () => {
     })
     const row = await stored(eventId)
     expect(row).toMatchObject({ calendarId, googleEventId: 'new1', title: 'Созвон' })
+  })
+
+  it('сдвигает начало серии на первый выбранный день и сохраняет только вхождения', async () => {
+    const calendarId = await calendar()
+    const friday = {
+      ...times,
+      startsAt: new Date('2026-09-04T09:00:00Z'),
+      endsAt: new Date('2026-09-04T10:00:00Z'),
+    }
+    insertEvent.mockResolvedValue(googleEvent({ googleEventId: 'series', seriesMaster: true, times: friday }))
+    fetchEventInstances.mockResolvedValue([
+      googleEvent({ googleEventId: 'friday', recurringEventId: 'series', times: friday }),
+    ])
+
+    const { eventId } = await createEvent(calendarId, {
+      title: 'Созвон', times, repeat: { frequency: 'weekly', days: ['MO', 'FR'] },
+    })
+
+    expect(insertEvent.mock.calls[0][2]).toMatchObject({
+      times: friday,
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,FR'],
+    })
+    expect(await listEvents('2026-09-02', '2026-09-06')).toMatchObject([
+      { id: eventId, recurringEventId: 'series' },
+    ])
+  })
+
+  it('превращает одиночное событие в серию и заменяет его на вхождения', async () => {
+    const { eventId } = await event()
+    fetchEvent.mockResolvedValue(googleEvent())
+    patchEvent.mockResolvedValue(googleEvent({ seriesMaster: true }))
+    fetchEventInstances.mockResolvedValue([
+      googleEvent({ googleEventId: 'e1_first', recurringEventId: 'e1' }),
+    ])
+
+    await setEventRepeat(eventId, { frequency: 'daily' })
+
+    expect(patchEvent).toHaveBeenCalledWith('ya29.access', 'me@gmail.com', 'e1', {
+      times,
+      recurrence: ['RRULE:FREQ=DAILY'],
+    }, '"42"')
+    expect(await listEvents('2026-09-02', '2026-09-02')).toMatchObject([
+      { recurringEventId: 'e1' },
+    ])
+    await expect(getEvent(eventId)).rejects.toBeInstanceOf(NotFoundError)
   })
 
   it('в календарь только для чтения не пишет и до Google не доходит', async () => {

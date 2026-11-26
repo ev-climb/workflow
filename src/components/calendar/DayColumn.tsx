@@ -73,6 +73,7 @@ export function DayColumn({
             title={one.event.task.title}
             color={one.event.task.color}
             completed={one.event.task.completed}
+            repeating={one.event.task.repeating}
             day={day}
             onGrab={drag.grab}
             onOpen={onOpenTask}

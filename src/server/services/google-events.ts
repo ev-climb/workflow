@@ -1,6 +1,8 @@
 import { and, eq, gt, isNull, lt, ne, notExists, or, sql } from 'drizzle-orm'
 import { DEFAULT_CALENDAR_COLOR } from '../../lib/calendar-colors.ts'
-import { isDay } from '../../lib/dates.ts'
+import { addDays, utcOf } from '../../lib/calendar-grid.ts'
+import { firstRepeatDay, WEEKDAYS, type RepeatRule } from '../../lib/calendar-repeat.ts'
+import { isDay, momentInMoscow, moscowParts } from '../../lib/dates.ts'
 import { descriptionHtml, descriptionText } from '../../lib/event-description.ts'
 import { db } from '../db/client.ts'
 import {
@@ -21,6 +23,7 @@ import {
   type GoogleEvent,
   deleteEvent,
   fetchEvent,
+  fetchEventInstances,
   insertEvent,
   patchEvent,
 } from '../google/events.ts'
@@ -246,6 +249,75 @@ function normalize(changes: EventChanges): EventPatch {
   return patch
 }
 
+function repeatingEvent(times: EventTimes, rule: RepeatRule): Pick<EventDraft, 'times' | 'recurrence'> {
+  const startDay = times.allDay ? times.startDate : moscowParts(times.startsAt.toISOString()).date
+  const firstDay = firstRepeatDay(startDay, rule)
+  const days = WEEKDAYS.filter((day) => rule.frequency === 'weekly' && rule.days.includes(day))
+  const recurrence = [
+    rule.frequency === 'daily' ? 'RRULE:FREQ=DAILY' : `RRULE:FREQ=WEEKLY;BYDAY=${days.join(',')}`,
+  ]
+  if (firstDay === startDay) return { times, recurrence }
+
+  const offset = utcOf(firstDay).getTime() - utcOf(startDay).getTime()
+  const shifted: EventTimes = times.allDay
+    ? { ...times, startDate: firstDay, endDate: addDays(times.endDate, offset / 86_400_000) }
+    : {
+        ...times,
+        startsAt: new Date(times.startsAt.getTime() + offset),
+        endsAt: new Date(times.endsAt.getTime() + offset),
+      }
+  return { times: shifted, recurrence }
+}
+
+async function saveSeriesInstances(
+  calendarId: string,
+  accessToken: string,
+  googleCalendarId: string,
+  seriesId: string,
+  times: EventTimes,
+): Promise<string | null> {
+  const day = times.allDay ? times.startDate : moscowParts(times.startsAt.toISOString()).date
+  try {
+    const instances = await fetchEventInstances(
+      accessToken,
+      googleCalendarId,
+      seriesId,
+      momentInMoscow(day, '00:00'),
+      momentInMoscow(addDays(day, 365), '00:00'),
+    )
+    await applyEvents(calendarId, instances)
+    const first = instances.find((event) => event.times && event.status !== 'cancelled')
+    return first ? (await localEventId(calendarId, first.googleEventId)) ?? null : null
+  } catch (error) {
+    // Серия уже записана в Google. Повтор POST создал бы ещё одну, а синхронизация подтянет вхождения.
+    console.warn('Не удалось загрузить вхождения сразу после записи серии', error instanceof Error ? error.name : '')
+    return null
+  }
+}
+
+async function localEventId(calendarId: string, googleEventId: string): Promise<string | undefined> {
+  const [row] = await db
+    .select({ id: calendarEvents.id })
+    .from(calendarEvents)
+    .where(
+      and(
+        eq(calendarEvents.calendarId, calendarId),
+        eq(calendarEvents.googleEventId, googleEventId),
+      ),
+    )
+  return row?.id
+}
+
+type NewEvent = { title: string | null; description?: string | null; times: EventTimes }
+
+export function createEvent(
+  calendarId: string,
+  draft: NewEvent & { repeat?: never },
+): Promise<{ eventId: string }>
+export function createEvent(
+  calendarId: string,
+  draft: NewEvent & { repeat?: RepeatRule },
+): Promise<{ eventId: string | null }>
 /**
  * Новое событие в выбранном календаре: сначала в Google, потом к нам. Своего
  * идентификатора мы не придумываем — событие приезжает обратно тем же путём, что и из
@@ -253,8 +325,8 @@ function normalize(changes: EventChanges): EventPatch {
  */
 export async function createEvent(
   calendarId: string,
-  draft: { title: string | null; description?: string | null; times: EventTimes },
-): Promise<{ eventId: string }> {
+  draft: NewEvent & { repeat?: RepeatRule },
+): Promise<{ eventId: string | null }> {
   checkTimes(draft.times)
 
   const [calendar] = await db
@@ -271,27 +343,25 @@ export async function createEvent(
   }
 
   const accessToken = await accessTokenFor(calendar.accountId)
+  const schedule = draft.repeat ? repeatingEvent(draft.times, draft.repeat) : { times: draft.times }
   const event = await insertEvent(accessToken, calendar.googleCalendarId, {
     title: draft.title?.trim() || null,
-    times: draft.times,
+    ...schedule,
     ...(draft.description === undefined
       ? {}
       : { descriptionHtml: descriptionHtml(draft.description ?? '') }),
   })
-  await applyEvents(calendarId, [event])
-
-  const [row] = await db
-    .select({ id: calendarEvents.id })
-    .from(calendarEvents)
-    .where(
-      and(
-        eq(calendarEvents.calendarId, calendarId),
-        eq(calendarEvents.googleEventId, event.googleEventId),
-      ),
+  if (draft.repeat) {
+    const eventId = await saveSeriesInstances(
+      calendarId, accessToken, calendar.googleCalendarId, event.googleEventId, schedule.times,
     )
-  if (!row) throw new ConflictError('Google завёл событие, но записать его к себе не вышло')
+    return { eventId }
+  }
 
-  return { eventId: row.id }
+  await applyEvents(calendarId, [event])
+  const id = await localEventId(calendarId, event.googleEventId)
+  if (!id) throw new ConflictError('Google завёл событие, но записать его к себе не вышло')
+  return { eventId: id }
 }
 
 /** Событие, стёртое в Google насовсем: помечается тем же путём, что и присланная отмена. */
@@ -349,6 +419,47 @@ export async function updateEvent(id: string, changes: EventChanges): Promise<Ev
     gone: () => goneEvent(event.googleEventId),
     // отменённое в Google событие правкой не воскрешаем: у нас нет ни просьбы об этом, ни
     // способа отличить отмену от переноса в другой календарь
+    cancelled: (remote) => remote.status === 'cancelled',
+  })
+
+  return { eventId: id, ...written }
+}
+
+export async function setEventRepeat(id: string, rule: RepeatRule): Promise<EventWriteResult> {
+  const event = await locateEvent(id)
+  const accessToken = await accessTokenFor(event.accountId)
+  const { googleCalendarId, googleEventId, calendarId } = event
+
+  async function patch(etag: string | null) {
+    const remote = await fetchEvent(accessToken, googleCalendarId, googleEventId)
+    if (!remote?.times || remote.status === 'cancelled') {
+      throw new NotFoundError('событие уже удалено в Google')
+    }
+    if (remote.recurringEventId || remote.seriesMaster || remote.googleTaskId) {
+      throw new InvalidInputError('повтор можно задать только одиночному событию')
+    }
+    const schedule = repeatingEvent(remote.times, rule)
+    const saved = await patchEvent(accessToken, googleCalendarId, googleEventId, schedule, remote.etag ?? etag)
+    return { ...saved, times: saved.times ?? schedule.times, seriesMaster: true as const }
+  }
+
+  const written = await writeThroughEtag({
+    subject: { of: 'события', gone: 'событие стёрто в Google', edited: 'событие' },
+    googleId: googleEventId,
+    fields: ['recurrence'],
+    etag: event.etag,
+    mismatch: EventEtagMismatchError,
+    patch,
+    fetch: () => fetchEvent(accessToken, googleCalendarId, googleEventId),
+    apply: async (remote) => {
+      if (!remote.seriesMaster || !remote.times || remote.status === 'cancelled') {
+        await applyEvents(calendarId, [remote])
+        return
+      }
+      await applyEvents(calendarId, [goneEvent(googleEventId)])
+      await saveSeriesInstances(calendarId, accessToken, googleCalendarId, googleEventId, remote.times)
+    },
+    gone: () => goneEvent(googleEventId),
     cancelled: (remote) => remote.status === 'cancelled',
   })
 

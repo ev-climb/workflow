@@ -1,4 +1,5 @@
 import { addDays } from '../../lib/calendar-grid.ts'
+import { MOSCOW_ZONE } from '../../lib/dates.ts'
 
 const CALENDAR_API = 'https://www.googleapis.com/calendar/v3/calendars'
 
@@ -23,6 +24,7 @@ export type GoogleEvent = {
   googleUpdatedAt: Date | null
   /** Идентификатор серии на стороне Google у экземпляра повторяющегося события. */
   recurringEventId: string | null
+  seriesMaster?: true
   /** Ссылка на событие в веб-интерфейсе Google. Своей мы её не собираем: формат не описан. */
   htmlLink: string | null
   /** Задача Google, зеркалом которой это событие является; у обычного события — `null`. */
@@ -61,7 +63,7 @@ export class SyncTokenRejectedError extends GoogleApiError {}
  */
 export class EventEtagMismatchError extends GoogleApiError {}
 
-type EventTime = { date?: string; dateTime?: string }
+type EventTime = { date?: string; dateTime?: string; timeZone?: string }
 
 type EventItem = {
   id?: string
@@ -73,6 +75,7 @@ type EventItem = {
   start?: EventTime
   end?: EventTime
   recurringEventId?: string
+  recurrence?: string[]
   htmlLink?: string
 }
 
@@ -142,6 +145,7 @@ export function mapEvent(item: EventItem): GoogleEvent | null {
     etag: item.etag ?? null,
     googleUpdatedAt: updated && !Number.isNaN(updated.getTime()) ? updated : null,
     recurringEventId: item.recurringEventId ?? null,
+    ...(item.recurrence?.length ? { seriesMaster: true as const } : {}),
     htmlLink: item.htmlLink ?? null,
     googleTaskId: taskIdOf(item.description ?? null),
     times: timesOf(item.start, item.end),
@@ -225,28 +229,60 @@ export type EventPatch = {
   title?: string | null
   descriptionHtml?: string | null
   times?: EventTimes
+  recurrence?: string[]
 }
 
-function timeBody(times: EventTimes, edge: 'start' | 'end'): EventTime {
+function timeBody(times: EventTimes, edge: 'start' | 'end', recurring: boolean): EventTime {
   if (times.allDay) return { date: edge === 'start' ? times.startDate : times.endDate }
-  return { dateTime: (edge === 'start' ? times.startsAt : times.endsAt).toISOString() }
+  return {
+    dateTime: (edge === 'start' ? times.startsAt : times.endsAt).toISOString(),
+    ...(recurring ? { timeZone: MOSCOW_ZONE } : {}),
+  }
 }
 
 function patchBody(patch: EventPatch): Record<string, unknown> {
   const body: Record<string, unknown> = {}
   if ('title' in patch) body.summary = patch.title
   if ('descriptionHtml' in patch) body.description = patch.descriptionHtml
+  if (patch.recurrence) body.recurrence = patch.recurrence
   if (patch.times) {
     // вложенный объект Google в patch заменяет целиком, поэтому смена вида времени
     // (весь день ↔ со временем) не требует отдельно гасить чужую пару полей
-    body.start = timeBody(patch.times, 'start')
-    body.end = timeBody(patch.times, 'end')
+    body.start = timeBody(patch.times, 'start', Boolean(patch.recurrence?.length))
+    body.end = timeBody(patch.times, 'end', Boolean(patch.recurrence?.length))
   }
   return body
 }
 
 function eventUrl(googleCalendarId: string, googleEventId: string): string {
   return `${CALENDAR_API}/${encodeURIComponent(googleCalendarId)}/events/${encodeURIComponent(googleEventId)}`
+}
+
+export async function fetchEventInstances(
+  accessToken: string,
+  googleCalendarId: string,
+  seriesId: string,
+  timeMin: Date,
+  timeMax: Date,
+): Promise<GoogleEvent[]> {
+  const url = new URL(`${eventUrl(googleCalendarId, seriesId)}/instances`)
+  url.searchParams.set('timeMin', timeMin.toISOString())
+  url.searchParams.set('timeMax', timeMax.toISOString())
+  url.searchParams.set('maxResults', '250')
+
+  const events: GoogleEvent[] = []
+  do {
+    const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } })
+    const body = await response.text()
+    if (!response.ok) throw fail(response.status, body)
+    const page = JSON.parse(body) as ListResponse
+    for (const item of page.items ?? []) {
+      const event = mapEvent(item)
+      if (event) events.push(event)
+    }
+    if (!page.nextPageToken) return events
+    url.searchParams.set('pageToken', page.nextPageToken)
+  } while (true)
 }
 
 /** Одно событие. `null` — Google о таком не знает: событие стёрли насовсем. */
@@ -323,6 +359,7 @@ export type EventDraft = {
   title: string | null
   descriptionHtml?: string | null
   times: EventTimes
+  recurrence?: string[]
 }
 
 export async function insertEvent(

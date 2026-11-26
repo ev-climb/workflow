@@ -19,7 +19,7 @@ import { cardsKey } from './card-query'
  * блок показывает карточку: её заголовок и отметку «выполнено». Остальное на сетке —
  * события и задачи Google — от правки доски не меняется.
  */
-function useBoardChange<T = void>(boardId: string, request: (input: T) => Promise<unknown>) {
+function useBoardChange<T = void, R = unknown>(boardId: string, request: (input: T) => Promise<R>) {
   const client = useQueryClient()
 
   return useMutation({
@@ -45,7 +45,12 @@ export const useCreateBoard = () =>
 
 export const useSetBoardColor = (boardId: string) =>
   useBoardChange(boardId, (color: string) =>
-    sendJson('PATCH', `/api/boards/${boardId}`, { color }),
+    sendJson<BoardSummary>('PATCH', `/api/boards/${boardId}`, { color }),
+  )
+
+export const useRenameBoard = (boardId: string) =>
+  useBoardChange(boardId, (title: string) =>
+    sendJson<BoardSummary>('PATCH', `/api/boards/${boardId}`, { title }),
   )
 
 /** Саму доску не перечитываем: слот опустеет, а запрос вернул бы 404. */

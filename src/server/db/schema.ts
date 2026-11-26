@@ -16,6 +16,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import type { CalendarMode } from '../../lib/calendar-grid.ts'
+import type { Weekday } from '../../lib/calendar-repeat.ts'
 import type { NoteKind } from '../../lib/notes.ts'
 
 // ранги сравниваются побайтно: локаль базы (en_US.utf8 и любая другая на glibc) ставит
@@ -310,6 +311,20 @@ export const googleTaskLists = pgTable(
   ],
 )
 
+export const taskRepeatSeries = pgTable('task_repeat_series', {
+  id: pk(),
+  taskListId: uuid()
+    .notNull()
+    .references(() => googleTaskLists.id, { onDelete: 'cascade' }),
+  title: text(),
+  notes: text(),
+  startDay: date({ mode: 'string' }).notNull(),
+  throughDay: date({ mode: 'string' }),
+  weekdays: text().array().$type<Weekday[]>(),
+  startTime: time(),
+  endTime: time(),
+})
+
 export const googleTasks = pgTable(
   'google_tasks',
   {
@@ -322,7 +337,9 @@ export const googleTasks = pgTable(
     taskListId: uuid()
       .notNull()
       .references(() => googleTaskLists.id, { onDelete: 'cascade' }),
-    googleTaskId: text().notNull(),
+    googleTaskId: text(),
+    repeatSeriesId: uuid().references(() => taskRepeatSeries.id, { onDelete: 'cascade' }),
+    repeatDay: date({ mode: 'string' }),
     title: text(),
     notes: text(),
     // инвариант 3: срок — дата, и через часовой пояс она не идёт. Времени у него нет и в
@@ -344,6 +361,12 @@ export const googleTasks = pgTable(
   },
   (t) => [
     uniqueIndex('google_tasks_account_id_google_task_id_key').on(t.accountId, t.googleTaskId),
+    uniqueIndex('google_tasks_repeat_occurrence_key').on(t.repeatSeriesId, t.repeatDay),
+    check(
+      'google_tasks_origin',
+      sql`(${t.googleTaskId} is not null and ${t.repeatDay} is null)
+          or (${t.googleTaskId} is null and ${t.repeatSeriesId} is not null and ${t.repeatDay} is not null)`,
+    ),
     index('google_tasks_task_list_id_idx').on(t.taskListId),
     index('google_tasks_due_idx').on(t.due),
     check('google_tasks_status', sql`${t.status} in ('needsAction', 'completed')`),

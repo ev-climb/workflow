@@ -24,6 +24,7 @@ export async function POST(request: Request) {
       notes: body.notes,
       due: body.due,
       slot: body.slot,
+      repeat: body.repeat,
     })
     return NextResponse.json(created, { status: 201 })
   } catch (error) {

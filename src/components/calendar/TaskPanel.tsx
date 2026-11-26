@@ -4,10 +4,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Dialog } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
 import { Failure } from '@/components/board/Failure'
-import { useEditTask, useTaskToEvent, type TaskEdit } from '@/lib/calendar-mutations'
+import { addDays } from '@/lib/calendar-grid'
+import { useEditTask, useSetTaskRepeat, useTaskToEvent, type TaskEdit } from '@/lib/calendar-mutations'
 import { taskQuery } from '@/lib/calendar-query'
 import type { CalendarTaskDetails, TaskSlot } from '@/server/services/google-tasks'
 import { KindSection } from './KindSection'
+import { RepeatEditor, repeatLabel } from './RepeatFields'
 
 type Props = { taskId: string; title: string; onClose: () => void }
 
@@ -113,6 +115,7 @@ function TaskForm({
   const [gone, setGone] = useState(false)
   const edit = useEditTask(task.id)
   const toEvent = useTaskToEvent(task.id)
+  const repeat = useSetTaskRepeat(task.id)
 
   // что уже записано: своя запись и правка, приехавшая из Google, двигают точку отсчёта
   const written = useRef(draft)
@@ -238,6 +241,33 @@ function TaskForm({
           часы живут только здесь: в Google у задачи есть день, но не время
         </p>
       </section>
+
+      {task.repeat ? (
+        <section>
+          <p className="text-sm text-fog-muted">
+            {task.repeat.stopped ? 'Повтор остановлен' : `Повтор · ${repeatLabel(task.repeat.rule)}`}
+          </p>
+          {!task.repeat.stopped ? (
+            <button
+              type="button"
+              onClick={() => repeat.mutate(null)}
+              disabled={repeat.isPending || edit.isPending}
+              className="btn-quiet mt-2 px-2 py-1 text-sm"
+            >
+              Остановить повтор после этой задачи
+            </button>
+          ) : null}
+          <Failure error={repeat.error} className="pt-2" />
+        </section>
+      ) : draft.due ? (
+        <RepeatEditor
+          day={draft.due}
+          fromNextDay={addDays(draft.due, 1)}
+          pending={repeat.isPending || edit.isPending}
+          error={repeat.error}
+          onSave={(rule) => repeat.mutate(rule)}
+        />
+      ) : null}
 
       <KindSection
         kind="task"

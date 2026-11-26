@@ -5,6 +5,8 @@ import { useState } from 'react'
 import { Failure } from '@/components/board/Failure'
 import type { Range } from '@/lib/calendar-drag'
 import { useCreateEvent, useCreateTask } from '@/lib/calendar-mutations'
+import type { RepeatRule } from '@/lib/calendar-repeat'
+import { RepeatFields, repeatIsReady } from './RepeatFields'
 import {
   KindSwitch,
   ScheduleFields,
@@ -25,6 +27,7 @@ type Props = { range: Range; onClose: () => void }
  */
 export function CreateDialog({ range, onClose }: Props) {
   const [title, setTitle] = useState('')
+  const [repeat, setRepeat] = useState<RepeatRule | null>(null)
   const schedule = useSchedule(true, range)
 
   const createEvent = useCreateEvent()
@@ -34,11 +37,13 @@ export function CreateDialog({ range, onClose }: Props) {
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
+    if (!repeatIsReady(repeat) || pending) return
+    const rule = repeat ?? undefined
 
     if (schedule.kind === 'task') {
       if (!schedule.taskListId) return
       createTask.mutate(
-        { taskListId: schedule.taskListId, title, ...scheduleSlot(schedule, range) },
+        { taskListId: schedule.taskListId, title, repeat: rule, ...scheduleSlot(schedule, range) },
         { onSuccess: onClose },
       )
       return
@@ -46,7 +51,7 @@ export function CreateDialog({ range, onClose }: Props) {
 
     if (!schedule.calendarId) return
     createEvent.mutate(
-      { calendarId: schedule.calendarId, title, times: scheduleTimes(schedule, range) },
+      { calendarId: schedule.calendarId, title, repeat: rule, times: scheduleTimes(schedule, range) },
       { onSuccess: onClose },
     )
   }
@@ -55,7 +60,7 @@ export function CreateDialog({ range, onClose }: Props) {
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-96 max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 surface-sheet rounded-2xl p-4 outline-none">
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-96 overflow-y-auto max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 surface-sheet rounded-2xl p-4 outline-none">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <Dialog.Title className="text-sm font-medium text-fog">
@@ -85,6 +90,12 @@ export function CreateDialog({ range, onClose }: Props) {
               </div>
 
               <ScheduleFields schedule={schedule} />
+              <RepeatFields
+                value={repeat}
+                onChange={setRepeat}
+                day={range.day}
+                task={schedule.kind === 'task'}
+              />
             </div>
 
             <Failure error={createEvent.error ?? createTask.error} className="pt-3" />
@@ -95,7 +106,7 @@ export function CreateDialog({ range, onClose }: Props) {
               </Dialog.Close>
               <button
                 type="submit"
-                disabled={!schedule.target || pending}
+                disabled={!schedule.target || pending || !repeatIsReady(repeat)}
                 className="btn-primary px-3 py-1.5 text-sm"
               >
                 Создать

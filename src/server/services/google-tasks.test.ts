@@ -6,6 +6,7 @@ import { type GoogleTask, TaskEtagMismatchError } from '../google/tasks.ts'
 import { ConflictError, InvalidInputError, NotFoundError } from './errors.ts'
 import { createTask, getTask, listTaskLists, listTasks, updateTask } from './google-tasks.ts'
 import { applyTasks } from './google-tasks-sync.ts'
+import { setTaskRepeat } from './task-repeat.ts'
 
 vi.mock('../google/tasks.ts', async (importActual) => {
   const actual = await importActual<typeof import('../google/tasks.ts')>()
@@ -403,5 +404,55 @@ describe('часы и отказ Google', () => {
     expect(written.goneInGoogle).toBe(true)
     const [saved] = await db.select().from(googleTasks).where(eq(googleTasks.id, id))
     expect(saved.startTime).toBeNull()
+  })
+})
+
+describe('повтор задач', () => {
+  it('создаёт отдельные вхождения только по выбранным дням с независимыми правками', async () => {
+    const { taskListId } = await stored({ due: null })
+    const { taskId } = await createTask(taskListId, {
+      title: 'Тренировка',
+      due: '2026-10-03',
+      slot: { startTime: '09:00', endTime: '10:00' },
+      repeat: { frequency: 'weekly', days: ['MO', 'WE'] },
+    })
+
+    const from = '2026-10-03'
+    const to = '2026-10-12'
+    const [first, second, third] = await listTasks(from, to)
+    expect([first.due, second.due, third.due]).toEqual(['2026-10-05', '2026-10-07', '2026-10-12'])
+    expect(first).toMatchObject({ id: taskId, startTime: '09:00', endTime: '10:00', repeating: true })
+    expect((await getTask(second.id)).repeat).toEqual({
+      rule: { frequency: 'weekly', days: ['MO', 'WE'] },
+      stopped: false,
+    })
+
+    await updateTask(first.id, { completed: true })
+    await updateTask(second.id, { due: '2026-10-08' })
+
+    const reads = await Promise.all([listTasks(from, '2026-10-14'), listTasks(from, '2026-10-14')])
+    for (const tasks of reads) {
+      expect(tasks.map(({ due, completed }) => [due, completed])).toEqual([
+        ['2026-10-05', true], ['2026-10-08', false], ['2026-10-12', false], ['2026-10-14', false],
+      ])
+      expect(tasks[1].id).toBe(second.id)
+    }
+    expect(insertTask).not.toHaveBeenCalled()
+    expect(patchTask).not.toHaveBeenCalled()
+  })
+
+  it('включает ежедневный повтор у существующей задачи и останавливает после выбранного дня', async () => {
+    const { id } = await stored({ due: '2026-10-01' })
+    await setTaskRepeat(id, { frequency: 'daily' })
+
+    const [original, next, done] = await listTasks('2026-10-01', '2026-10-03')
+    expect([original.id, next.due, done.due]).toEqual([id, '2026-10-02', '2026-10-03'])
+    await updateTask(done.id, { completed: true })
+    await listTasks('2026-10-04', '2026-10-05')
+    await setTaskRepeat(next.id, null)
+
+    const remaining = await listTasks('2026-10-01', '2026-10-06')
+    expect(remaining.map(({ id }) => id)).toEqual([original.id, next.id, done.id])
+    expect((await getTask(next.id)).repeat?.stopped).toBe(true)
   })
 })

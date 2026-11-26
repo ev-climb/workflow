@@ -24,7 +24,7 @@ type Props = {
   onChoose: (boardId: string | null) => void
   onCreated: (board: BoardSummary) => void
   onArchived: (boardId: string) => void
-  onRecolored: (boardId: string, color: string) => void
+  onChanged: (board: BoardSummary) => void
   className?: string
 }
 
@@ -38,7 +38,7 @@ export function BoardSlot({
   onChoose,
   onCreated,
   onArchived,
-  onRecolored,
+  onChanged,
   className = '',
 }: Props) {
   const [creating, setCreating] = useState(false)
@@ -71,7 +71,7 @@ export function BoardSlot({
               <BoardMenu
                 board={current}
                 onArchived={() => onArchived(current.id)}
-                onRecolored={(color) => onRecolored(current.id, color)}
+                onChanged={onChanged}
               />
             ) : null}
           </div>

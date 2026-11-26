@@ -29,6 +29,13 @@ export const cardHref = (cardId: string) => `/?card=${cardId}`
 /** Метка ряда полос: жест находит по ней свой ряд, чтобы взять день по его колонкам. */
 export const DAY_CELLS = '[data-day-cells]'
 
+/**
+ * Тащить блок и полосу можно за любое место, а открывает их щелчок только по названию,
+ * помеченному `data-opener`.
+ */
+export const isOnOpener = (event: React.SyntheticEvent) =>
+  event.target instanceof Element && event.target.closest('[data-opener]') !== null
+
 export type OpenHandler = (event: CalendarEventView) => void
 
 /** Панель задачи открывается и с полосы, и с зеркала на сетке: у зеркала своей строки нет. */
